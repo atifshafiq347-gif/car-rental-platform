@@ -23,8 +23,11 @@ import {
   attachDriverProfile,
   requireApprovedDriver,
 } from "../middleware/driverMiddleware.js";
-import { uploadDriverDocument as uploadDocumentMiddleware } from "../middleware/uploadMiddleware.js";
-import { rateLimit } from "../middleware/rateLimitMiddleware.js";
+import {
+  uploadDriverDocument as uploadDocumentMiddleware,
+  validateImageContents,
+} from "../middleware/uploadMiddleware.js";
+import { rateLimit, uploadLimiter } from "../middleware/rateLimitMiddleware.js";
 
 const router = express.Router();
 
@@ -42,7 +45,9 @@ router.post(
   "/me/documents",
   authorize("driver"),
   attachDriverProfile,
+  uploadLimiter,
   uploadDocumentMiddleware,
+  validateImageContents,
   uploadDriverDocument
 );
 router.delete(

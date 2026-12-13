@@ -7,7 +7,7 @@ import {
   updateBookingStatus,
   getAllBookings,
 } from "../controllers/bookingController.js";
-import { protect, authorize } from "../middleware/authMiddleware.js";
+import { protect, authorize, requireApprovedOwner } from "../middleware/authMiddleware.js";
 
 const router = express.Router();
 
@@ -15,7 +15,7 @@ const router = express.Router();
 router.post("/estimate", protect, authorize("user"), estimateBooking);
 router.post("/", protect, authorize("user"), createBooking);
 router.get("/my-bookings", protect, authorize("user"), getMyBookings);
-router.get("/owner-bookings", protect, authorize("owner"), getOwnerBookings);
+router.get("/owner-bookings", protect, authorize("owner"), requireApprovedOwner, getOwnerBookings);
 router.get("/", protect, authorize("admin"), getAllBookings);
 router.put("/:id/status", protect, updateBookingStatus);
 

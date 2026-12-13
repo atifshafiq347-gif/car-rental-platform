@@ -67,11 +67,14 @@ export const subscribePush = async (req, res, next) => {
     if (!isPushConfigured()) {
       return fail(res, 503, "Push notifications are not configured on this server.");
     }
+    const existing = await PushSubscription.findOne({ endpoint });
+    if (existing && String(existing.user) !== String(req.user._id)) {
+      return fail(res, 409, "This browser subscription is already registered to another account.");
+    }
     await PushSubscription.findOneAndUpdate(
-      { endpoint },
+      { endpoint, user: req.user._id },
       {
         $set: {
-          user: req.user._id,
           keys: { p256dh: p256dh.slice(0, 500), auth: auth.slice(0, 500) },
           userAgent: String(req.headers["user-agent"] || "").slice(0, 300),
         },

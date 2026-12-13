@@ -11,8 +11,16 @@ import { fileURLToPath } from "node:url";
 
 import connectDB from "./config/db.js";
 import { corsOrigin } from "./config/origins.js";
+import { validateEnv } from "./config/validateEnv.js";
 import { getIO, initSocket } from "./realtime/socket.js";
 import { notFound, errorHandler } from "./middleware/errorMiddleware.js";
+import {
+  httpsRedirect,
+  noStoreApi,
+  sanitizeRequest,
+  securityHeaders,
+} from "./middleware/securityMiddleware.js";
+import { globalApiLimiter } from "./middleware/rateLimitMiddleware.js";
 import { databaseStatus, recordError, uptimeSeconds } from "./utils/runtimeStatus.js";
 import authRoutes from "./routes/authRoutes.js";
 import carRoutes from "./routes/carRoutes.js";
@@ -45,29 +53,32 @@ if (envResult.error) {
   console.warn(`Could not load .env from ${envPath}: ${envResult.error.message}`);
 }
 
+// Fail fast on missing/placeholder secrets before anything is exposed.
+validateEnv();
+
 const app = express();
 
 // Behind Cloudflare Tunnel the TCP peer is the local cloudflared process.
 // TRUST_PROXY=1 makes req.ip / req.secure use the forwarded client address.
 // It stays 0 by default so a direct LAN client cannot spoof X-Forwarded-For.
 app.set("trust proxy", Number(process.env.TRUST_PROXY || 0));
+app.set("query parser", "simple");
+// Escape <, > and & inside JSON strings. The parsed values are unchanged, but
+// the payload cannot break out if it is ever embedded in an HTML context.
+app.set("json escape", true);
 app.disable("x-powered-by");
 
-app.use((req, res, next) => {
-  res.setHeader("X-Content-Type-Options", "nosniff");
-  res.setHeader("X-Frame-Options", "SAMEORIGIN");
-  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
-  res.setHeader("Permissions-Policy", "camera=(self), geolocation=(self), microphone=()");
-  if (req.secure || req.headers["x-forwarded-proto"] === "https") {
-    res.setHeader("Strict-Transport-Security", "max-age=15552000; includeSubDomains");
-  }
-  next();
-});
+// Helmet security headers + HSTS (only over HTTPS) + Permissions-Policy.
+app.use(securityHeaders);
+
+// Optional HTTPS enforcement for public deployments (FORCE_HTTPS=true).
+app.use(httpsRedirect);
 
 app.use(
   cors({
     origin: corsOrigin,
     credentials: true,
+    maxAge: 600,
   })
 );
 
@@ -75,7 +86,16 @@ app.use(
 // before the JSON body parser.
 app.post("/api/payments/webhook", express.raw({ type: "application/json" }), handleStripeWebhook);
 
-app.use(express.json({ limit: "2mb" }));
+app.use(express.json({ limit: process.env.JSON_BODY_LIMIT || "1mb" }));
+
+// NoSQL/operator injection, prototype pollution, HPP and control characters.
+app.use(sanitizeRequest);
+
+// Personal data must never sit in a browser/proxy cache.
+app.use(noStoreApi);
+
+// Coarse abuse protection for every API route.
+app.use("/api", globalApiLimiter);
 
 app.get("/api/health", (req, res) => {
   const database = databaseStatus();
@@ -164,12 +184,22 @@ function lanAddresses() {
 function createHttpServer() {
   const keyPath = process.env.SSL_KEY ? path.resolve(__dirname, process.env.SSL_KEY) : null;
   const certPath = process.env.SSL_CERT ? path.resolve(__dirname, process.env.SSL_CERT) : null;
+  let result;
   if (keyPath && certPath && fs.existsSync(keyPath) && fs.existsSync(certPath)) {
     const credentials = { key: fs.readFileSync(keyPath), cert: fs.readFileSync(certPath) };
     console.log("HTTPS enabled with the configured LAN certificate.");
-    return { server: https.createServer(credentials, app), scheme: "https" };
+    result = { server: https.createServer(credentials, app), scheme: "https" };
+  } else {
+    result = { server: http.createServer(app), scheme: "http" };
   }
-  return { server: http.createServer(app), scheme: "http" };
+
+  // Bound slow/malformed requests. These are request limits, not response
+  // limits, so long-lived Socket.IO connections are unaffected.
+  result.server.headersTimeout = 20_000;
+  result.server.requestTimeout = 30_000;
+  result.server.keepAliveTimeout = 5_000;
+
+  return result;
 }
 
 let httpServer = null;

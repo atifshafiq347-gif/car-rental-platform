@@ -56,7 +56,10 @@ export function isOriginAllowed(origin) {
   // Non-browser clients (mobile apps, curl, same-origin GETs) send no Origin.
   if (!origin) return true;
   if (configuredOrigins().includes(origin)) return true;
-  const allowLan = String(process.env.ALLOW_LAN_ORIGINS || "true").toLowerCase() !== "false";
+  // Private-LAN origins are convenient for local development, but a public
+  // deployment should not trust every 192.168.x origin by default.
+  const lanDefault = process.env.NODE_ENV === "production" ? "false" : "true";
+  const allowLan = String(process.env.ALLOW_LAN_ORIGINS ?? lanDefault).toLowerCase() !== "false";
   return allowLan && isPrivateLanOrigin(origin);
 }
 

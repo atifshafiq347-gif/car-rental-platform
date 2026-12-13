@@ -1,6 +1,8 @@
 import mongoose from "mongoose";
 
 import EmergencyAlert from "../models/EmergencyAlert.js";
+import Booking from "../models/Booking.js";
+import Trip from "../models/Trip.js";
 import User from "../models/User.js";
 import { createNotification } from "../utils/notify.js";
 import { emitToAdmins } from "../realtime/socket.js";
@@ -11,11 +13,35 @@ export const createEmergencyAlert = async (req, res, next) => {
   try {
     const lat = Number(req.body.lat);
     const lng = Number(req.body.lng);
+
+    // An alert may only reference a booking/trip the caller actually belongs to.
+    let bookingId;
+    if (req.body.bookingId !== undefined && req.body.bookingId !== "") {
+      if (!mongoose.isValidObjectId(req.body.bookingId)) return fail(res, 400, "Invalid booking ID.");
+      const booking = await Booking.findOne({
+        _id: req.body.bookingId,
+        $or: [{ user: req.user._id }, { driver: req.user._id }],
+      }).select("_id");
+      if (!booking) return fail(res, 403, "You can only attach an emergency alert to your own booking.");
+      bookingId = booking._id;
+    }
+
+    let tripId;
+    if (req.body.tripId !== undefined && req.body.tripId !== "") {
+      if (!mongoose.isValidObjectId(req.body.tripId)) return fail(res, 400, "Invalid trip ID.");
+      const trip = await Trip.findOne({
+        _id: req.body.tripId,
+        $or: [{ customer: req.user._id }, { driver: req.user._id }],
+      }).select("_id");
+      if (!trip) return fail(res, 403, "You can only attach an emergency alert to your own trip.");
+      tripId = trip._id;
+    }
+
     const alert = await EmergencyAlert.create({
       user: req.user._id,
       role: ["customer", "driver", "owner"].includes(req.user.role) ? req.user.role : "customer",
-      booking: mongoose.isValidObjectId(req.body.bookingId) ? req.body.bookingId : undefined,
-      trip: mongoose.isValidObjectId(req.body.tripId) ? req.body.tripId : undefined,
+      booking: bookingId,
+      trip: tripId,
       message: String(req.body.message || "").trim().slice(0, 1000),
       location: {
         ...(Number.isFinite(lat) && lat >= -90 && lat <= 90 ? { lat } : {}),

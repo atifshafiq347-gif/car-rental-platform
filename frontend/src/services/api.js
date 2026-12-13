@@ -11,8 +11,10 @@ const api = axios.create({
 api.interceptors.request.use(
   (config) => {
     const token = localStorage.getItem(TOKEN_KEY);
-    if (token) {
-      config.headers = config.headers || {};
+    config.headers = config.headers || {};
+    // Never overwrite an Authorization header that a caller set explicitly
+    // (e.g. validating an OAuth token before persisting it).
+    if (token && !config.headers.Authorization) {
       config.headers.Authorization = `Bearer ${token}`;
     }
     return config;

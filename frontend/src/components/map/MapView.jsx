@@ -10,6 +10,15 @@ const MARKER_TONES = {
   default: { color: "#4338ca", fill: "#6366f1", radius: 7 },
 };
 
+function labelNode(text, font = "600 12px/1.4 Inter,system-ui,sans-serif") {
+  // Leaflet renders string content with innerHTML. Use a DOM node with
+  // textContent so driver/car names can never become markup (stored XSS).
+  const node = document.createElement("div");
+  node.style.font = font;
+  node.textContent = String(text ?? "");
+  return node;
+}
+
 /**
  * Leaflet + OpenStreetMap map that works without API keys. Uses circle
  * markers so no image asset paths can break in production builds.
@@ -98,15 +107,10 @@ export default function MapView({
         weight: 3,
       }).addTo(overlays);
       if (marker.label) {
-        circle.bindPopup(
-          `<div style="font:600 12px/1.4 Inter,system-ui,sans-serif">${String(marker.label)
-            .replaceAll("&", "&amp;")
-            .replaceAll("<", "&lt;")
-            .replaceAll(">", "&gt;")}</div>`
-        );
+        circle.bindPopup(labelNode(marker.label));
       }
       if (marker.type === "driver") {
-        circle.bindTooltip(marker.label || "Driver", { permanent: false, direction: "top" });
+        circle.bindTooltip(labelNode(marker.label || "Driver"), { permanent: false, direction: "top" });
       }
       points.push([lat, lng]);
     }

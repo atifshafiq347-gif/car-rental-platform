@@ -32,8 +32,13 @@ const errorHandler = (err, req, res, next) => {
   } else if (err.type === "StripeAuthenticationError") {
     statusCode = 503;
     message = "Stripe test mode is not configured correctly. Update STRIPE_SECRET_KEY with a valid sk_test_ key.";
-  } else if (err.message === "Only image files are allowed.") {
+  } else if (err.message === "Only image files are allowed." || err.message === "Only JPEG, PNG, WebP or GIF images are allowed.") {
     statusCode = 400;
+  }
+
+  // Never leak database/driver/provider details from unexpected 500s in production.
+  if (statusCode >= 500 && process.env.NODE_ENV === "production") {
+    message = "Internal Server Error";
   }
 
   // Keep a redacted ring buffer for the admin dashboard. Never log the raw

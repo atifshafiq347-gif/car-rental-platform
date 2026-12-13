@@ -26,8 +26,7 @@ import {
   Surface,
 } from "../../components/panel/PanelPrimitives";
 import { formatDate, formatMoney } from "../../lib/format";
-
-const csvCell = (value) => `"${String(value ?? "").replace(/"/g, '""')}"`;
+import { csvCell } from "../../lib/csv";
 
 export default function Bookings() {
   const currency = useCurrency();

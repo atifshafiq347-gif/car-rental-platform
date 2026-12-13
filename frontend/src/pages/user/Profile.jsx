@@ -10,7 +10,7 @@ import { FavouritesCard, SavedLocationsCard } from "../../components/profile/Pro
 import { useI18n } from "../../context/I18nContext";
 
 export default function Profile() {
-  const { user, updateUser } = useAuth();
+  const { user, updateUser, updateToken } = useAuth();
   const { t } = useI18n();
   const [profile, setProfile] = useState({ name: "", email: "", phone: "", address: "", avatar: "" });
   const [passwords, setPasswords] = useState({ oldPassword: "", newPassword: "" });
@@ -92,7 +92,10 @@ export default function Profile() {
     }
     setSavingPassword(true);
     try {
-      await api.put("/auth/change-password", passwords);
+      const response = await api.put("/auth/change-password", passwords);
+      // The backend revokes old tokens; keep this tab signed in with the new one.
+      if (response.data?.token) updateToken(response.data.token);
+      if (response.data?.user) updateUser(response.data.user);
       setPasswords({ oldPassword: "", newPassword: "" });
       toast.success("Password changed successfully.");
     } catch (error) {

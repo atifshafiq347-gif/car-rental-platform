@@ -1,0 +1,123 @@
+name: Security checks
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend-security:
+    name: Backend tests and dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      mongodb:
+        image: mongo:7
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.runCommand({ ping: 1 }).ok'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      MONGODB_URI: mongodb://127.0.0.1:27017/driveeasy_ci
+      JWT_SECRET: ci_only_9f2c7b1e4d8a6c3f0b5e2a7d9c4f1b8e6a3d0c5b
+      OTP_SECRET: ci_only_otp_4b8e1f7a2c9d6e3b0a5f8c1d4e7b2a9c
+      CLIENT_URL: http://localhost:5173
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm ci
+      - name: Syntax checks
+        run: npm run check
+      - name: Unit and security regression tests
+        run: npm test
+      - name: Runtime authorization and role isolation tests
+        run: npm run test:security
+      - name: Dependency audit (fails on high or critical)
+        run: npm audit --audit-level=high --omit=dev
+
+  frontend-security:
+    name: Frontend tests, lint and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run lint
+      - name: Production build
+        run: npm run build
+      - name: Dependency audit (fails on high or critical)
+        run: npm audit --audit-level=high --omit=dev
+
+  secret-scan:
+    name: Secret scan (working tree)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      # Scans the committed tree, not old history: the repository's history
+      # contains one rotated Cloudflare tunnel token (see SECURITY.md).
+      # GitHub secret scanning + push protection cover future pushes.
+      - name: Gitleaks
+        run: |
+          docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:latest \
+            detect --no-git --source /repo --config /repo/.gitleaks.toml --redact --verbose
+
+  codeql:
+    name: CodeQL static analysis
+    # CodeQL needs GitHub Advanced Security on private repositories.
+    if: github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      security-events: write
+      packages: read
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: github/codeql-action/init@v3
+        with:
+          languages: javascript-typescript
+          queries: security-extended
+      - uses: github/codeql-action/analyze@v3
+
+  dependency-review:
+    name: Dependency review
+    if: github.event_name == 'pull_request' && github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/dependency-review-action@v4
+        with:
+          fail-on-severity: high

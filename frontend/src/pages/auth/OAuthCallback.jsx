@@ -7,7 +7,10 @@ export default function OAuthCallback() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const { completeOAuthLogin } = useAuth();
-  const token = params.get("token");
+  // The session token is delivered in the URL fragment, which browsers never
+  // send to servers (no proxy/referrer logs), unlike a query string.
+  const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+  const token = hashParams.get("token");
   const oauthError = params.get("oauth_error");
   const initialError = oauthError
     ? oauthError

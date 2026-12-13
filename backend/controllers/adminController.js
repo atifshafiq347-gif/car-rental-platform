@@ -7,8 +7,9 @@ import Notification from "../models/Notification.js";
 import Review from "../models/Review.js";
 import DriverProfile from "../models/DriverProfile.js";
 import Setting, { getSiteSettings } from "../models/Setting.js";
-import { getIO } from "../realtime/socket.js";
+import { getIO, disconnectUser } from "../realtime/socket.js";
 import { getRealtimeStats } from "../realtime/socket.js";
+import { recentSecurityEvents, recordSecurityEvent } from "../utils/securityLog.js";
 import {
   REPO_ROOT,
   databaseStatus,
@@ -126,12 +127,26 @@ const setBlocked = (blocked) => async (req, res, next) => {
     if (String(user._id) === String(req.user._id)) return fail(res, 400, "You cannot block your own admin account.");
     if (user.role === "admin") return fail(res, 403, "Admin accounts cannot be blocked through this endpoint.");
     user.isBlocked = blocked;
+    if (blocked) {
+      // Revoke existing JWTs and drop live sockets immediately.
+      user.tokenVersion = Number(user.tokenVersion || 0) + 1;
+    }
     await user.save();
+    if (blocked) disconnectUser(user._id);
+    recordSecurityEvent(blocked ? "ADMIN_BLOCKED_USER" : "ADMIN_UNBLOCKED_USER", req, { role: user.role });
     return res.json({ status: "SUCCESS", message: `User ${blocked ? "blocked" : "unblocked"} successfully.`, user: { _id: user._id, name: user.name, email: user.email, role: user.role, isBlocked: user.isBlocked } });
   } catch (error) { next(error); }
 };
 export const blockUser = setBlocked(true);
 export const unblockUser = setBlocked(false);
+
+export const getSecurityEvents = async (req, res, next) => {
+  try {
+    return res.json({ status: "SUCCESS", events: recentSecurityEvents(req.query.limit) });
+  } catch (error) {
+    return next(error);
+  }
+};
 
 export const getAllOwners = async (req, res, next) => {
   try {

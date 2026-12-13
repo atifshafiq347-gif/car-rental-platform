@@ -34,6 +34,7 @@ import {
   Surface,
 } from "../../components/panel/PanelPrimitives";
 import { formatMoney } from "../../lib/format";
+import { csvCell } from "../../lib/csv";
 
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, BarElement, Tooltip, Legend, Filler);
 
@@ -48,8 +49,6 @@ const reportTypes = [
   { value: "users", label: "New users report" },
   { value: "cars", label: "Car listings report" },
 ];
-
-const csvCell = (value) => `"${String(value ?? "").replace(/"/g, '""')}"`;
 
 export default function Reports() {
   const [reportType, setReportType] = useState("revenue");

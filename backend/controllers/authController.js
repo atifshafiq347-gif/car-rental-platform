@@ -1,8 +1,11 @@
 import mongoose from "mongoose";
 import crypto from "node:crypto";
+import bcrypt from "bcryptjs";
 import User from "../models/User.js";
 import OtpChallenge from "../models/OtpChallenge.js";
 import generateToken from "../utils/generateToken.js";
+import { validatePassword } from "../utils/passwordPolicy.js";
+import { recordSecurityEvent } from "../utils/securityLog.js";
 import {
   deliverOtp,
   generateOtpCode,
@@ -17,11 +20,20 @@ import { uploadBufferToCloudinary } from "../middleware/uploadMiddleware.js";
 const OTP_TTL_MINUTES = Math.max(5, Number(process.env.OTP_TTL_MINUTES || 10));
 const OTP_RESEND_SECONDS = Math.max(30, Number(process.env.OTP_RESEND_SECONDS || 45));
 const OTP_MAX_RESENDS = Math.max(1, Number(process.env.OTP_MAX_RESENDS || 5));
+const LOGIN_MAX_ATTEMPTS = Math.max(3, Number(process.env.LOGIN_MAX_ATTEMPTS || 5));
+const LOGIN_LOCK_MINUTES = Math.max(1, Number(process.env.LOGIN_LOCK_MINUTES || 15));
+
+// Compared against when the email does not exist so response timing does not
+// reveal whether an account is registered.
+const DUMMY_PASSWORD_HASH = "$2b$12$QS3NicWsw3rui4EO7HxVIObbZqQghrLZmefyNR7JomI2sCQPD/F0K";
 
 const publicUser = (user) => {
   const data = user.toObject ? user.toObject() : { ...user };
   delete data.password;
   delete data.__v;
+  delete data.tokenVersion;
+  delete data.failedLoginAttempts;
+  delete data.lockUntil;
   return data;
 };
 
@@ -153,7 +165,10 @@ async function claimChallengeCode(challenge, code) {
 
 async function verifyAndIssueSession({ req, res, challenge, code, purpose }) {
   const claim = await claimChallengeCode(challenge, code);
-  if (!claim.ok) return fail(res, claim.status, claim.message, { attemptsRemaining: claim.attemptsRemaining });
+  if (!claim.ok) {
+    recordSecurityEvent("OTP_FAILED", req, { reason: "invalid_code" });
+    return fail(res, claim.status, claim.message, { attemptsRemaining: claim.attemptsRemaining });
+  }
 
   const user = await User.findById(challenge.user);
   if (!user) {
@@ -169,7 +184,7 @@ async function verifyAndIssueSession({ req, res, challenge, code, purpose }) {
     await user.save();
   }
 
-  const token = generateToken(user._id);
+  const token = generateToken(user);
   return res.status(200).json({
     status: "SUCCESS",
     message: purpose === "register" ? "Your account is verified and ready." : "Login successful.",
@@ -195,8 +210,9 @@ const requestRegisterOtp = async (req, res, next) => {
         code: "INVALID_PHONE",
       });
     }
-    if (password.length < 8) {
-      return fail(res, 400, "Password must be at least 8 characters long.", { code: "WEAK_PASSWORD" });
+    const passwordPolicy = validatePassword(password, { email, name });
+    if (!passwordPolicy.ok) {
+      return fail(res, 400, passwordPolicy.message, { code: "WEAK_PASSWORD" });
     }
 
     const requestedRole = role || "user";
@@ -332,10 +348,50 @@ const requestLoginOtp = async (req, res, next) => {
       });
     }
 
-    const user = await User.findOne({ email: email.trim().toLowerCase() }).select("+password");
-    if (!user || !(await user.matchPassword(password))) {
+    const user = await User.findOne({ email: email.trim().toLowerCase() })
+      .select("+password +failedLoginAttempts +lockUntil");
+
+    const now = Date.now();
+    if (user?.lockUntil && user.lockUntil.getTime() > now) {
+      const retryAfter = Math.ceil((user.lockUntil.getTime() - now) / 1000);
+      recordSecurityEvent("ACCOUNT_LOCKED", req, { reason: "too_many_failed_attempts" });
+      res.setHeader("Retry-After", String(retryAfter));
+      return fail(
+        res,
+        429,
+        `Too many failed attempts for this account. Try again in ${Math.ceil(retryAfter / 60)} minute(s).`,
+        { code: "ACCOUNT_LOCKED", retryAfter }
+      );
+    }
+
+    // Always run a bcrypt comparison, even for unknown emails, so response
+    // timing does not reveal whether an account exists.
+    const passwordMatches = user
+      ? await user.matchPassword(password)
+      : await bcrypt.compare(String(password), DUMMY_PASSWORD_HASH);
+
+    if (!user || !passwordMatches) {
+      recordSecurityEvent("LOGIN_FAILED", req, { reason: "invalid_credentials" });
+      if (user) {
+        const attempts = Number(user.failedLoginAttempts || 0) + 1;
+        if (attempts >= LOGIN_MAX_ATTEMPTS) {
+          user.failedLoginAttempts = 0;
+          user.lockUntil = new Date(now + LOGIN_LOCK_MINUTES * 60_000);
+          recordSecurityEvent("ACCOUNT_LOCKED", req, { reason: "max_attempts_reached" });
+        } else {
+          user.failedLoginAttempts = attempts;
+        }
+        await user.save();
+      }
       return fail(res, 401, "Invalid email or password.", { code: "INVALID_CREDENTIALS" });
     }
+
+    if (user.failedLoginAttempts || user.lockUntil) {
+      user.failedLoginAttempts = 0;
+      user.lockUntil = null;
+      await user.save();
+    }
+
     if (user.isBlocked) {
       return fail(res, 403, "This account has been blocked. Contact support.", { code: "ACCOUNT_BLOCKED" });
     }
@@ -552,8 +608,9 @@ const resetPasswordWithOtp = async (req, res, next) => {
         code: "MISSING_FIELDS",
       });
     }
-    if (newPassword.length < 8) {
-      return fail(res, 400, "Password must be at least 8 characters long.", { code: "WEAK_PASSWORD" });
+    const passwordPolicy = validatePassword(newPassword);
+    if (!passwordPolicy.ok) {
+      return fail(res, 400, passwordPolicy.message, { code: "WEAK_PASSWORD" });
     }
     if (!/^\d{6}$/.test(String(code).trim())) {
       return fail(res, 400, "Enter the 6-digit verification code.", { code: "INVALID_CODE" });
@@ -578,6 +635,10 @@ const resetPasswordWithOtp = async (req, res, next) => {
     }
 
     user.password = newPassword;
+    // Revoke every session issued before this reset.
+    user.tokenVersion = Number(user.tokenVersion || 0) + 1;
+    user.failedLoginAttempts = 0;
+    user.lockUntil = null;
     await user.save();
 
     return res.status(200).json({
@@ -607,6 +668,19 @@ const getMe = async (req, res) => {
     status: "SUCCESS",
     user: publicUser(req.user),
   });
+};
+
+// POST /api/auth/logout - revokes every token issued for this account.
+const logoutUser = async (req, res, next) => {
+  try {
+    await User.updateOne({ _id: req.user._id }, { $inc: { tokenVersion: 1 } });
+    return res.status(200).json({
+      status: "SUCCESS",
+      message: "Signed out. All sessions for this account were revoked.",
+    });
+  } catch (error) {
+    return next(error);
+  }
 };
 
 const updateProfile = async (req, res, next) => {
@@ -724,10 +798,14 @@ const changePassword = async (req, res, next) => {
       });
     }
 
-    if (newPassword.length < 8) {
+    const passwordPolicy = validatePassword(newPassword, {
+      email: req.user.email,
+      name: req.user.name,
+    });
+    if (!passwordPolicy.ok) {
       return res.status(400).json({
         status: "ERROR",
-        message: "New password must be at least 8 characters long.",
+        message: passwordPolicy.message,
       });
     }
 
@@ -739,12 +817,25 @@ const changePassword = async (req, res, next) => {
       });
     }
 
+    if (await user.matchPassword(newPassword)) {
+      return res.status(400).json({
+        status: "ERROR",
+        message: "New password must be different from the current password.",
+      });
+    }
+
     user.password = newPassword;
-    await user.save(); // User model's pre-save hook should hash the password.
+    // Revoke other sessions; the caller receives a fresh token below.
+    user.tokenVersion = Number(user.tokenVersion || 0) + 1;
+    user.failedLoginAttempts = 0;
+    user.lockUntil = null;
+    await user.save(); // User model's pre-save hook hashes the password.
 
     return res.status(200).json({
       status: "SUCCESS",
-      message: "Password changed successfully. Please log in again if required.",
+      message: "Password changed successfully. Other devices have been signed out.",
+      token: generateToken(user),
+      user: publicUser(user),
     });
   } catch (error) {
     next(error);
@@ -854,10 +945,10 @@ async function issueOAuthSession({ provider, providerId, name, email, avatar, re
     if (changed) await user.save();
   }
 
-  const token = generateToken(user._id);
+  const token = generateToken(user);
   clearOAuthStateCookie(res);
-  // The callback page consumes this token immediately and removes the query string.
-  return res.redirect(`${clientUrl()}/auth/callback?token=${encodeURIComponent(token)}`);
+  // The callback page consumes this token immediately and removes the fragment.
+  return res.redirect(`${clientUrl()}/auth/callback#token=${encodeURIComponent(token)}`);
 }
 
 export const startGoogleOAuth = (req, res) => {
@@ -1013,6 +1104,7 @@ export {
   requestPasswordResetOtp,
   resetPasswordWithOtp,
   getMe,
+  logoutUser,
   updateProfile,
   uploadAvatar,
   changePassword,

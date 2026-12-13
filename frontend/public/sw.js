@@ -100,7 +100,16 @@ self.addEventListener("push", (event) => {
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const targetUrl = event.notification.data?.url || "/";
+  // Never navigate to an off-origin URL supplied by a push payload.
+  let targetUrl = "/";
+  try {
+    const candidate = new URL(event.notification.data?.url || "/", self.location.origin);
+    if (candidate.origin === self.location.origin) {
+      targetUrl = `${candidate.pathname}${candidate.search}${candidate.hash}`;
+    }
+  } catch {
+    targetUrl = "/";
+  }
   event.waitUntil(
     clients.matchAll({ type: "window", includeUncontrolled: true }).then((clientList) => {
       for (const client of clientList) {

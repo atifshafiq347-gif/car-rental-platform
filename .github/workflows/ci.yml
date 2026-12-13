@@ -39,8 +39,9 @@ jobs:
       NODE_ENV: test
       PORT: 5000
       MONGODB_URI: mongodb://127.0.0.1:27017/car_rental_platform_ci
-      JWT_SECRET: ci-only-secret-change-me-before-production
+      JWT_SECRET: ci_only_9f2c7b1e4d8a6c3f0b5e2a7d9c4f1b8e6a3d0c5b
       JWT_EXPIRES_IN: 1d
+      OTP_SECRET: ci_only_otp_4b8e1f7a2c9d6e3b0a5f8c1d4e7b2a9c
       CLIENT_URL: http://localhost:5173
       STRIPE_SECRET_KEY: sk_test_ci_placeholder_not_used_by_smoke_tests
       STRIPE_CURRENCY: usd

@@ -6,6 +6,7 @@ import Payment from "../models/Payment.js";
 import Notification from "../models/Notification.js";
 import User from "../models/User.js";
 import { detectBrand, getOutcome, maskCard, validateCard } from "../utils/cardSimulator.js";
+import { recordSecurityEvent } from "../utils/securityLog.js";
 
 const fail = (res, statusCode, message) =>
   res.status(statusCode).json({ status: "ERROR", message });
@@ -326,9 +327,10 @@ export const handleStripeWebhook = async (req, res) => {
     const stripe = new Stripe(key);
     event = stripe.webhooks.constructEvent(req.body, req.headers["stripe-signature"], secret);
   } catch (error) {
+    recordSecurityEvent("WEBHOOK_SIGNATURE_INVALID", req, { provider: "stripe" });
     return res.status(400).json({
       status: "ERROR",
-      message: `Webhook signature verification failed: ${error.message}`,
+      message: "Invalid webhook signature.",
     });
   }
 
@@ -343,6 +345,7 @@ export const handleStripeWebhook = async (req, res) => {
       const booking = await Booking.findById(bookingId).populate("car", "brand model owner");
       if (!booking) return res.json({ received: true, ignored: "booking not found" });
       if (!userId || String(booking.user) !== String(userId)) {
+        recordSecurityEvent("PAYMENT_VERIFICATION_FAILED", req, { reason: "booking_metadata_mismatch" });
         return res.json({ received: true, ignored: "booking metadata mismatch" });
       }
       const expectedAmount = getExpectedAmount(booking);
@@ -352,6 +355,7 @@ export const handleStripeWebhook = async (req, res) => {
         intent.amount !== expectedAmount ||
         intent.amount_received < expectedAmount
       ) {
+        recordSecurityEvent("PAYMENT_VERIFICATION_FAILED", req, { reason: "amount_or_currency_mismatch" });
         return res.json({ received: true, ignored: "amount or currency mismatch" });
       }
       await fulfilStripePayment({ intent, booking });

@@ -10,6 +10,8 @@ const documentSchema = new mongoose.Schema(
     label: { type: String, trim: true, maxlength: 120, default: "" },
     url: { type: String, required: true, trim: true },
     publicId: { type: String, trim: true, default: "" },
+    // "authenticated" assets are private and delivered via signed URLs.
+    deliveryType: { type: String, enum: ["upload", "authenticated"], default: "upload" },
     status: {
       type: String,
       enum: ["pending", "verified", "rejected"],

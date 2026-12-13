@@ -6,7 +6,7 @@ import {
   getAdminReviews, approveReview, deleteReviewAdmin,
   createCarAdmin, updateCarAdmin,
   getAdminSettings, updateAdminSettings,
-  getAdminReport, getServerStatus,
+  getAdminReport, getServerStatus, getSecurityEvents,
 } from "../controllers/adminController.js";
 import {
   listDrivers, getDriverDetails, approveDriver, rejectDriver,
@@ -15,9 +15,19 @@ import {
 } from "../controllers/adminDriverController.js";
 import { refundBookingPayment } from "../controllers/paymentController.js";
 import { protect, authorize } from "../middleware/authMiddleware.js";
+import { recordSecurityEvent } from "../utils/securityLog.js";
 
 const router = express.Router();
 router.use(protect, authorize("admin"));
+
+// Audit trail for every state-changing admin request (metadata only).
+router.use((req, res, next) => {
+  if (!["GET", "HEAD", "OPTIONS"].includes(req.method)) {
+    recordSecurityEvent("ADMIN_ACTION", req, { route: `${req.method} ${req.path}` });
+  }
+  next();
+});
+
 router.get("/dashboard", getDashboardStats);
 router.get("/users", getAllUsers);
 router.patch("/users/block", bulkBlockUsers);
@@ -40,6 +50,7 @@ router.delete("/reviews/:id", deleteReviewAdmin);
 router.get("/settings", getAdminSettings);
 router.put("/settings", updateAdminSettings);
 router.get("/server-status", getServerStatus);
+router.get("/security-events", getSecurityEvents);
 
 // Driver management - static paths must precede /drivers/:driverId.
 router.get("/drivers", listDrivers);

@@ -132,10 +132,24 @@ export function AuthProvider({ children }) {
   }, []);
 
   const logout = useCallback(() => {
+    // Best-effort server-side revocation: bumping tokenVersion invalidates
+    // every issued JWT for this account, including a stolen copy.
+    const currentToken = localStorage.getItem(TOKEN_KEY);
+    if (currentToken) {
+      api
+        .post("/auth/logout", {}, { headers: { Authorization: `Bearer ${currentToken}` } })
+        .catch(() => {});
+    }
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(USER_KEY);
     setToken(null);
     setUser(null);
+  }, []);
+
+  const updateToken = useCallback((nextToken) => {
+    if (!nextToken) return;
+    localStorage.setItem(TOKEN_KEY, nextToken);
+    setToken(nextToken);
   }, []);
 
   const updateUser = useCallback((updatedUser) => {
@@ -165,6 +179,7 @@ export function AuthProvider({ children }) {
       completeOAuthLogin,
       logout,
       updateUser,
+      updateToken,
     }),
     [
       user,
@@ -180,6 +195,7 @@ export function AuthProvider({ children }) {
       completeOAuthLogin,
       logout,
       updateUser,
+      updateToken,
     ],
   );
 

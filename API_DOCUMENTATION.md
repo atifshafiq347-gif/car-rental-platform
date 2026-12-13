@@ -30,9 +30,14 @@ Base URL: `http://<host>:5000/api` (same host on every LAN device).
 | POST | `/auth/reset-password` | public | Reset with OTP |
 | GET | `/auth/google`, `/auth/github` + `/callback` | public | OAuth flows |
 | GET | `/auth/me` | any role | Current user |
+| POST | `/auth/logout` | any role | Revokes all tokens for the account (`tokenVersion`) |
 | PUT | `/auth/profile` | any role | Update name/email/phone/address |
 | POST | `/auth/avatar` | any role | Multipart `avatar` image |
-| PUT | `/auth/change-password` | any role | `{ oldPassword, newPassword }` |
+| PUT | `/auth/change-password` | any role | `{ oldPassword, newPassword }` → returns a fresh JWT (older sessions are revoked) |
+
+Auth endpoints are rate-limited per IP. After repeated wrong passwords the
+account is locked temporarily (`429 ACCOUNT_LOCKED`). Tokens are HS256 JWTs with
+fixed issuer/audience; a password change or reset revokes every older token.
 
 Driver accounts use the same login. The role returned by `/auth/me` is `driver` after an application is created.
 
@@ -277,6 +282,7 @@ All `/admin/*` routes require an admin JWT.
 | PATCH | `/admin/users/block` | Bulk `{ userIds, blocked }` (never admins) |
 | PATCH | `/admin/owners/:ownerId/approve` · `/reject` | Owner application decisions |
 | GET/PUT | `/admin/settings` | Site name, support contact and display currency |
+| GET | `/admin/security-events` | Recent redacted security events (auth failures, lockouts, rate limits, webhook failures, admin actions) |
 
 ---
 
@@ -288,3 +294,5 @@ Client → server: `booking:join`, `booking:leave`, `location:update`, `chat:sen
 Server → client: `trip:update`, `driver:assigned`, `location:update`, `location:sharing_stopped`, `chat:message`, `chat:typing`, `chat:read`, `chat:presence`, `chat:notify`, `notification:new`, `assignment:offered`, `assignment:accepted`, `assignment:rejected`, `assignment:cancelled`, `driver:approval`, `driver:location` (admin), `emergency:new` (admin).
 
 Acknowledgements return `{ ok: true, ... }` or `{ ok: false, error: "FORBIDDEN" | "RATE_LIMITED" | "INVALID_MESSAGE" | ... }`.
+
+Chat events (`chat:message`, `chat:typing`, `chat:read`, `chat:presence`) are delivered to a private chat room joined only by the booking's customer and current driver. Owners and admins can join the booking room for trip/location data but never receive private chat events.

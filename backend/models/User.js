@@ -71,6 +71,25 @@ const userSchema = new mongoose.Schema(
       index: true,
     },
 
+    // Incremented on password change/reset; older JWTs become invalid.
+    tokenVersion: {
+      type: Number,
+      default: 0,
+    },
+
+    // Brute-force protection for the password step of login.
+    failedLoginAttempts: {
+      type: Number,
+      default: 0,
+      select: false,
+    },
+
+    lockUntil: {
+      type: Date,
+      default: null,
+      select: false,
+    },
+
     ownerApproved: {
       type: Boolean,
       default: function () {

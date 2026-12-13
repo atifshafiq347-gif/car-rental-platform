@@ -8,6 +8,7 @@ import Trip from "../models/Trip.js";
 import Booking from "../models/Booking.js";
 import { createNotification } from "../utils/notify.js";
 import { emitToUser } from "../realtime/socket.js";
+import { serializeDriverDocuments } from "../middleware/uploadMiddleware.js";
 
 const fail = (res, code, message) => res.status(code).json({ status: "ERROR", message });
 const ACTIVE_TRIP_STATUSES = ["assigned", "accepted", "arriving", "in_progress"];
@@ -90,6 +91,7 @@ export const listDrivers = async (req, res, next) => {
     const activeByDriver = new Map(activeTrips.map((row) => [String(row._id), row.count]));
     const enriched = drivers.map((driver) => ({
       ...driver,
+      documents: serializeDriverDocuments(driver.documents),
       activeTrips: activeByDriver.get(String(driver.user._id)) || 0,
     }));
 
@@ -129,7 +131,13 @@ export const getDriverDetails = async (req, res, next) => {
         .limit(10)
         .lean(),
     ]);
-    return res.json({ status: "SUCCESS", profile, trips, assignments, reviews });
+    return res.json({
+      status: "SUCCESS",
+      profile: { ...profile.toObject(), documents: serializeDriverDocuments(profile.documents) },
+      trips,
+      assignments,
+      reviews,
+    });
   } catch (error) {
     return next(error);
   }
@@ -319,26 +327,33 @@ export const getAssignableDrivers = async (req, res, next) => {
       availability: "available",
     };
     if (req.query.serviceArea) {
-      filter.serviceAreas = { $regex: String(req.query.serviceArea), $options: "i" };
+      // Escape regex metacharacters: client input must never become a pattern
+      // (regex injection / ReDoS).
+      const escaped = String(req.query.serviceArea)
+        .slice(0, 60)
+        .replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      filter.serviceAreas = { $regex: escaped, $options: "i" };
     }
     const profiles = await DriverProfile.find(filter)
       .populate("user", "name avatar phone isBlocked")
       .sort({ ratingAverage: -1, completedTrips: -1 })
       .limit(100)
       .lean();
+    const isAdmin = req.user?.role === "admin";
     const drivers = profiles
       .filter((profile) => profile.user && !profile.user.isBlocked)
       .map((profile) => ({
         _id: profile.user._id,
         name: profile.user.name,
         avatar: profile.user.avatar,
-        phone: profile.user.phone,
+        // Owners assign a driver but do not need every candidate's phone or
+        // live location; that data is admin-only and shared after assignment.
+        ...(isAdmin ? { phone: profile.user.phone, currentLocation: profile.currentLocation } : {}),
         ratingAverage: profile.ratingAverage,
         ratingCount: profile.ratingCount,
         completedTrips: profile.completedTrips,
         experienceYears: profile.experienceYears,
         availability: profile.availability,
-        currentLocation: profile.currentLocation,
       }));
     return res.json({ status: "SUCCESS", drivers });
   } catch (error) {

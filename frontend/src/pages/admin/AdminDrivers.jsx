@@ -14,6 +14,7 @@ import {
   FiX,
 } from "react-icons/fi";
 import { toast } from "react-toastify";
+import { safeExternalUrl } from "../../lib/safeUrl";
 import {
   EmptyState,
   FilterTabs,
@@ -216,14 +217,21 @@ export default function AdminDrivers() {
                       {(driver.documents || []).length === 0 ? (
                         <p className="text-[10px] text-slate-500">No documents uploaded.</p>
                       ) : (
-                        driver.documents.map((document) => (
-                          <div key={document._id} className="flex items-center gap-2 text-[10px]">
-                            <FiFileText size={10} className="shrink-0 text-slate-400" />
-                            <span className="min-w-0 flex-1 truncate capitalize text-slate-600 dark:text-slate-300">{document.type.replaceAll("_", " ")}</span>
-                            <StatusPill status={document.status} label={document.status} />
-                            <a href={document.url} target="_blank" rel="noreferrer" className="shrink-0 font-bold text-indigo-600 dark:text-indigo-300">View</a>
-                          </div>
-                        ))
+                        driver.documents.map((document) => {
+                          const documentUrl = safeExternalUrl(document.url);
+                          return (
+                            <div key={document._id} className="flex items-center gap-2 text-[10px]">
+                              <FiFileText size={10} className="shrink-0 text-slate-400" />
+                              <span className="min-w-0 flex-1 truncate capitalize text-slate-600 dark:text-slate-300">{document.type.replaceAll("_", " ")}</span>
+                              <StatusPill status={document.status} label={document.status} />
+                              {documentUrl ? (
+                                <a href={documentUrl} target="_blank" rel="noreferrer noopener" className="shrink-0 font-bold text-indigo-600 dark:text-indigo-300">View</a>
+                              ) : (
+                                <span className="shrink-0 text-slate-400">Unavailable</span>
+                              )}
+                            </div>
+                          );
+                        })
                       )}
                       <p className="pt-1 text-[9px] text-slate-400">Applied {formatDate(driver.createdAt)}</p>
                     </div>

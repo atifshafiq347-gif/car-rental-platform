@@ -1,5 +1,4 @@
 import { Server } from "socket.io";
-import jwt from "jsonwebtoken";
 
 import User from "../models/User.js";
 import Booking from "../models/Booking.js";
@@ -10,6 +9,8 @@ import ChatMessage from "../models/ChatMessage.js";
 import LocationUpdate from "../models/LocationUpdate.js";
 import DriverProfile from "../models/DriverProfile.js";
 import { corsOrigin } from "../config/origins.js";
+import { verifyToken } from "../utils/generateToken.js";
+import { recordSecurityEvent } from "../utils/securityLog.js";
 
 let io = null;
 // userId -> Set of connected socket ids (a user may have phone + laptop open).
@@ -44,6 +45,22 @@ export function emitToBooking(bookingId, event, payload) {
 export function emitToAdmins(event, payload) {
   if (!io) return;
   io.to("admin:live").emit(event, payload);
+}
+
+/** Force-disconnect every live socket of a user (block/suspend/revoke). */
+export function disconnectUser(userId) {
+  if (!io || !userId) return 0;
+  const room = io.sockets.adapter.rooms.get(`user:${String(userId)}`);
+  if (!room) return 0;
+  let count = 0;
+  for (const socketId of [...room]) {
+    const target = io.sockets.sockets.get(socketId);
+    if (target) {
+      target.disconnect(true);
+      count += 1;
+    }
+  }
+  return count;
 }
 
 function addOnline(userId, socketId) {
@@ -113,7 +130,10 @@ export async function initSocket(httpServer) {
     maxHttpBufferSize: 1e5,
     pingInterval: 25000,
     pingTimeout: 20000,
-    connectionStateRecovery: { maxDisconnectionDuration: 2 * 60 * 1000 },
+    // Reconnect recovery keeps rooms/data for up to 2 minutes, but must never
+    // skip the JWT middleware: a blocked or revoked user could otherwise
+    // restore their previous rooms without being re-checked.
+    connectionStateRecovery: { maxDisconnectionDuration: 2 * 60 * 1000, skipMiddlewares: false },
   });
 
   // Optional horizontal scaling: with REDIS_URL set, multiple backend
@@ -141,35 +161,45 @@ export async function initSocket(httpServer) {
   }
 
   io.use(async (socket, next) => {
+    const reject = (code) => {
+      recordSecurityEvent("SOCKET_AUTH_FAILED", socket.request, { reason: code });
+      return next(new Error(code));
+    };
     try {
       const token = readToken(socket);
-      if (!token) return next(new Error("AUTH_REQUIRED"));
-      if (!process.env.JWT_SECRET) return next(new Error("SERVER_MISCONFIGURED"));
-      const decoded = jwt.verify(token, process.env.JWT_SECRET);
+      if (!token) return reject("AUTH_REQUIRED");
+      if (!process.env.JWT_SECRET) return reject("SERVER_MISCONFIGURED");
+      const decoded = verifyToken(token);
       const userId = decoded.id || decoded.userId;
-      if (!userId) return next(new Error("INVALID_TOKEN"));
-      const user = await User.findById(userId).select("name role isBlocked");
-      if (!user) return next(new Error("ACCOUNT_NOT_FOUND"));
-      if (user.isBlocked) return next(new Error("ACCOUNT_BLOCKED"));
+      if (!userId) return reject("INVALID_TOKEN");
+      const user = await User.findById(userId).select("name role isBlocked tokenVersion");
+      if (!user) return reject("ACCOUNT_NOT_FOUND");
+      if (Number(decoded.tv || 0) !== Number(user.tokenVersion || 0)) {
+        return reject("SESSION_REVOKED");
+      }
+      if (user.isBlocked) return reject("ACCOUNT_BLOCKED");
       socket.data.user = { _id: String(user._id), name: user.name, role: user.role };
       return next();
     } catch (error) {
-      if (error.name === "TokenExpiredError") return next(new Error("TOKEN_EXPIRED"));
-      return next(new Error("INVALID_TOKEN"));
+      if (error.name === "TokenExpiredError") return reject("TOKEN_EXPIRED");
+      return reject("INVALID_TOKEN");
     }
   });
 
   io.on("connection", (socket) => {
     const user = socket.data.user;
     const joinedBookings = new Set();
+    // Private chat room: only the current customer and driver join it, so an
+    // owner/admin who can see the booking room cannot read the chat.
+    const joinedChatBookings = new Set();
     addOnline(user._id, socket.id);
     socket.join(`user:${user._id}`);
     if (user.role === "admin") socket.join("admin:live");
 
-    // Presence for chat partners inside shared booking rooms.
+    // Presence for chat partners inside the private chat room.
     const announcePresence = (bookingId, online) => {
       socket
-        .to(`booking:${bookingId}`)
+        .to(`chat:${bookingId}`)
         .emit("chat:presence", { bookingId, userId: user._id, online });
     };
 
@@ -181,6 +211,13 @@ export async function initSocket(httpServer) {
         socket.join(`booking:${bookingId}`);
         joinedBookings.add(bookingId);
 
+        // Only the two chat participants get the private chat room.
+        if (["customer", "driver"].includes(access.viewerRole)) {
+          socket.join(`chat:${bookingId}`);
+          joinedChatBookings.add(bookingId);
+          announcePresence(bookingId, true);
+        }
+
         const trip = await Trip.findOne({ booking: access.booking._id })
           .select("-pickupCode")
           .lean();
@@ -188,7 +225,6 @@ export async function initSocket(httpServer) {
         if (access.booking.user) presence.customer = isUserOnline(access.booking.user);
         if (access.booking.driver) presence.driver = isUserOnline(access.booking.driver);
 
-        announcePresence(bookingId, true);
         return ack?.({ ok: true, viewerRole: access.viewerRole, trip, presence });
       } catch {
         return ack?.({ ok: false, error: "SERVER_ERROR" });
@@ -197,10 +233,14 @@ export async function initSocket(httpServer) {
 
     socket.on("booking:leave", (payload) => {
       const bookingId = String(payload?.bookingId || "");
-      if (!bookingId) return;
+      // Only leave rooms this socket actually joined; otherwise any socket
+      // could spoof presence events into arbitrary booking rooms.
+      if (!bookingId || !joinedBookings.has(bookingId)) return;
       socket.leave(`booking:${bookingId}`);
       joinedBookings.delete(bookingId);
-      announcePresence(bookingId, false);
+      const wasChatMember = joinedChatBookings.delete(bookingId);
+      socket.leave(`chat:${bookingId}`);
+      if (wasChatMember) announcePresence(bookingId, false);
     });
 
     const locationAllowed = makeRateLimiter(1, 3000);
@@ -317,7 +357,7 @@ export async function initSocket(httpServer) {
           createdAt: message.createdAt,
           clientId: payload?.clientId ? String(payload.clientId).slice(0, 80) : undefined,
         };
-        io.to(`booking:${booking._id}`).emit("chat:message", wire);
+        io.to(`chat:${booking._id}`).emit("chat:message", wire);
         emitToUser(recipientId, "chat:notify", {
           bookingId: String(booking._id),
           preview: body.slice(0, 100),
@@ -331,8 +371,8 @@ export async function initSocket(httpServer) {
 
     socket.on("chat:typing", (payload) => {
       const bookingId = String(payload?.bookingId || "");
-      if (!bookingId || !joinedBookings.has(bookingId)) return;
-      socket.to(`booking:${bookingId}`).emit("chat:typing", {
+      if (!bookingId || !joinedChatBookings.has(bookingId)) return;
+      socket.to(`chat:${bookingId}`).emit("chat:typing", {
         bookingId,
         userId: user._id,
         name: user.name,
@@ -343,14 +383,14 @@ export async function initSocket(httpServer) {
     socket.on("chat:read", async (payload) => {
       try {
         const bookingId = String(payload?.bookingId || "");
-        if (!joinedBookings.has(bookingId)) return;
+        if (!joinedChatBookings.has(bookingId)) return;
         const now = new Date();
         const result = await ChatMessage.updateMany(
           { booking: bookingId, sender: { $ne: user._id }, readAt: null },
           { $set: { readAt: now, deliveredAt: now } }
         );
         if (result.modifiedCount) {
-          socket.to(`booking:${bookingId}`).emit("chat:read", {
+          socket.to(`chat:${bookingId}`).emit("chat:read", {
             bookingId,
             reader: user._id,
             readAt: now,
@@ -363,8 +403,8 @@ export async function initSocket(httpServer) {
 
     socket.on("disconnect", () => {
       removeOnline(user._id, socket.id);
-      for (const bookingId of joinedBookings) {
-        io.to(`booking:${bookingId}`).emit("chat:presence", {
+      for (const bookingId of joinedChatBookings) {
+        io.to(`chat:${bookingId}`).emit("chat:presence", {
           bookingId,
           userId: user._id,
           online: false,

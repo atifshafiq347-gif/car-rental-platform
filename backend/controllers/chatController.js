@@ -30,7 +30,10 @@ export const getConversation = async (req, res, next) => {  try {
     const limit = Math.min(100, Math.max(1, Number.parseInt(req.query.limit, 10) || 50));
     const query = { conversation: access.conversation._id };
     if (req.query.before && mongoose.isValidObjectId(req.query.before)) {
-      const before = await ChatMessage.findById(req.query.before).select("createdAt");
+      const before = await ChatMessage.findOne({
+        _id: req.query.before,
+        conversation: access.conversation._id,
+      }).select("createdAt");
       if (before) query.createdAt = { $lt: before.createdAt };
     }
     const messages = await ChatMessage.find(query).sort({ createdAt: -1 }).limit(limit).lean();
@@ -102,7 +105,11 @@ export const markConversationRead = async (req, res, next) => {
 // GET /api/chat/conversations - the signed-in customer's or driver's threads.
 export const listConversations = async (req, res, next) => {
   try {
-    const conversations = await ChatConversation.find({ participants: req.user._id })
+    // Only the current customer and current driver own a thread. `participants`
+    // can retain a previous driver after reassignment, so never authorize on it.
+    const conversations = await ChatConversation.find({
+      $or: [{ customer: req.user._id }, { driver: req.user._id }],
+    })
       .populate("booking", "startDate endDate pickupLocation dropoffLocation status totalPrice car")
       .populate("customer", "name avatar")
       .populate("driver", "name avatar")

@@ -11,7 +11,11 @@ import ChatConversation from "../models/ChatConversation.js";
 import Notification from "../models/Notification.js";
 import { createNotification } from "../utils/notify.js";
 import { emitToAdmins, emitToBooking, emitToUser } from "../realtime/socket.js";
-import { uploadBufferToCloudinary, deleteCloudinaryImages } from "../middleware/uploadMiddleware.js";
+import {
+  uploadBufferToCloudinary,
+  deleteCloudinaryImages,
+  serializeDriverDocuments,
+} from "../middleware/uploadMiddleware.js";
 
 const fail = (res, code, message) => res.status(code).json({ status: "ERROR", message });
 const roundMoney = (value) => Math.round(Number(value || 0) * 100) / 100;
@@ -159,7 +163,11 @@ export const getMyDriverProfile = async (req, res, next) => {
     const profile = await DriverProfile.findOne({ user: req.user._id });
     if (!profile) return fail(res, 404, "No driver profile exists for this account.");
     const user = await User.findById(req.user._id).select("name email phone avatar role isBlocked");
-    return res.json({ status: "SUCCESS", profile, user });
+    return res.json({
+      status: "SUCCESS",
+      profile: { ...profile.toObject(), documents: serializeDriverDocuments(profile.documents) },
+      user,
+    });
   } catch (error) {
     return next(error);
   }
@@ -210,20 +218,22 @@ export const uploadDriverDocument = async (req, res, next) => {
     const uploaded = await uploadBufferToCloudinary(
       req.file.buffer,
       "car-rental/driver-documents",
-      req.file.mimetype
+      req.file.mimetype,
+      { type: "authenticated", access_mode: "authenticated" }
     );
     req.driverProfile.documents.push({
       type,
       label: String(req.body.label || "").trim().slice(0, 120),
       url: uploaded.url,
       publicId: uploaded.publicId,
+      deliveryType: uploaded.publicId ? "authenticated" : "upload",
       status: "pending",
     });
     await req.driverProfile.save();
     return res.status(201).json({
       status: "SUCCESS",
       message: "Document uploaded and awaiting verification.",
-      documents: req.driverProfile.documents,
+      documents: serializeDriverDocuments(req.driverProfile.documents),
     });
   } catch (error) {
     return next(error);
@@ -470,9 +480,8 @@ export const acceptAssignment = async (req, res, next) => {
             // Reassigning a booking moves the thread to the new driver; the
             // previous driver loses access because every chat check compares
             // booking.driver with conversation.driver.
-            $set: { driver: req.user._id },
+            $set: { driver: req.user._id, participants: [booking.user, req.user._id] },
             $setOnInsert: { customer: booking.user, lastMessageAt: new Date() },
-            $addToSet: { participants: { $each: [booking.user, req.user._id] } },
           },
           { upsert: true, returnDocument: "after" }
         ),

@@ -116,8 +116,18 @@ npm run lint                # 0 errors expected
 
 See [TESTING.md](./TESTING.md) for the latest recorded results and [docs/PROJECT_AUDIT.md](./docs/PROJECT_AUDIT.md) for the full audit.
 
+## Security
+
+The API is hardened by default: Helmet/CSP, CORS allowlist, NoSQL-injection and
+prototype-pollution sanitising, per-IP and per-account rate limits, account
+lockout, bcrypt passwords, OTP second factor, JWT issuer/audience + token-version
+revocation, upload signature checks, HTTPS enforcement option and a clean
+dependency audit. See [SECURITY.md](./SECURITY.md) for the production checklist
+and known limitations.
+
 ## Documentation
 
+- [SECURITY.md](./SECURITY.md) — implemented controls, production checklist and limitations
 - [DRIVER_SYSTEM.md](./DRIVER_SYSTEM.md) — roles, driver lifecycle, assignment and trip rules
 - [LIVE_TRACKING.md](./LIVE_TRACKING.md) — GPS/Socket.IO architecture, privacy, rate limits
 - [CHAT_SYSTEM.md](./CHAT_SYSTEM.md) — messaging model, events, authorization

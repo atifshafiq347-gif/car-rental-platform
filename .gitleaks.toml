@@ -1,0 +1,14 @@
+# Gitleaks configuration: keep all default rules, but do not fail on the
+# obvious placeholders in .env.example. A real credential pasted there would
+# not match these patterns and would still be reported.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Documented placeholders only"
+regexes = [
+  '''(?i)^(replace[_-]?(me|with)[a-z0-9_-]*|your[_-][a-z0-9_-]+|[a-z0-9_-]*_here|example|changeme)$''',
+  '''(?i)pk_test_replace_me''',
+  '''(?i)sk_test_replace_me''',
+  '''(?i)whsec_replace_me''',
+]

@@ -6,7 +6,11 @@ const OTP_LENGTH = 6;
 let smtpTransport = null;
 
 function otpSecret() {
-  return process.env.OTP_SECRET || process.env.JWT_SECRET || "driveeasy-otp-secret";
+  const secret = process.env.OTP_SECRET || process.env.JWT_SECRET;
+  if (!secret) {
+    throw new Error("OTP_SECRET (or JWT_SECRET) must be configured before issuing OTP codes.");
+  }
+  return secret;
 }
 
 export function generateOtpCode() {
