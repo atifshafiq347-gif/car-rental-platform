@@ -17,3 +17,9 @@ npm-debug.log*
 # Operating system files
 .DS_Store
 Thumbs.db
+
+# Runtime state and logs written by the server manager
+.run/
+
+# Local database backups (contain personal data)
+backups/

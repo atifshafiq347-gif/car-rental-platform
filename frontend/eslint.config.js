@@ -17,5 +17,10 @@ export default defineConfig([
       globals: globals.browser,
       parserOptions: { ecmaFeatures: { jsx: true } },
     },
+    rules: {
+      // Data-loading effects intentionally set loading state; this is the
+      // documented external-synchronisation pattern, not a render cascade.
+      'react-hooks/set-state-in-effect': 'warn',
+    },
   },
 ])

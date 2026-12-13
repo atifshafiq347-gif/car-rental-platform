@@ -4,13 +4,29 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "node --test tests/pricing.test.js tests/cardSimulator.test.js tests/models.test.js tests/origins.test.js tests/otp.test.js",
+    "test:unit": "node --test tests/pricing.test.js tests/cardSimulator.test.js tests/models.test.js tests/origins.test.js tests/otp.test.js",
     "start": "node server.js",
-    "dev": "nodemon server.js"
+    "dev": "nodemon server.js",
+    "seed": "echo \"No demo seed data is provided. Create admin accounts manually in MongoDB.\"",
+    "migrate:otp": "node scripts/migrate-otp-fields.mjs",
+    "migrate:smart": "node scripts/migrate-smart-rental.mjs",
+    "cert:lan": "node scripts/generate-lan-cert.mjs",
+    "test:ui": "node scripts/test-ui-smoke.mjs",
+    "create:admin": "node scripts/create-admin.mjs",
+    "test:email": "node scripts/test-email.mjs",
+    "clean:data": "node scripts/clean-data.mjs",
+    "backup": "node scripts/backup-db.mjs",
+    "test:smoke": "node scripts/smoke-test.mjs",
+    "test:driver-flow": "node scripts/test-driver-flow.mjs",
+    "test:refund": "node scripts/test-refund-flow.mjs",
+    "test:e2e": "node scripts/test-driver-flow.mjs",
+    "check": "node --check server.js && node --check controllers/authController.js && node --check models/OtpChallenge.js && node --check utils/otp.js && node --check scripts/smoke-test.mjs"
   },
   "keywords": [],
-  "type": "commonjs",
+  "type": "module",
   "dependencies": {
+    "@socket.io/redis-adapter": "^8.3.0",
     "bcryptjs": "^3.0.3",
     "cloudinary": "^2.11.0",
     "cors": "^2.8.6",
@@ -20,9 +36,16 @@
     "jsonwebtoken": "^9.0.3",
     "mongoose": "^9.11.4",
     "multer": "^2.5.0",
-    "stripe": "^23.0.1"
+    "nodemailer": "^10.2.1",
+    "redis": "^6.4.0",
+    "socket.io": "^4.8.4",
+    "stripe": "^23.0.1",
+    "web-push": "^4.0.0"
   },
   "devDependencies": {
-    "nodemon": "^3.1.14"
+    "nodemon": "^3.1.14",
+    "playwright-core": "^1.66.0",
+    "selfsigned": "^5.5.0",
+    "socket.io-client": "^4.8.4"
   }
 }

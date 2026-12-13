@@ -1,0 +1,21 @@
+# Named Cloudflare Tunnel example for DriveEasy.
+#
+# 1. cloudflared tunnel login
+# 2. cloudflared tunnel create driveeasy
+# 3. cloudflared tunnel route dns driveeasy driveeasy.example.com
+# 4. copy this file to config.yml and fill in the tunnel UUID + credentials path
+# 5. cloudflared tunnel run driveeasy   (or start-tunnel.bat with
+#    CLOUDFLARE_TUNNEL_NAME=driveeasy in backend/.env)
+#
+# WebSockets (Socket.IO) are proxied automatically by cloudflared; no extra
+# option is needed. The backend keeps listening on plain HTTP locally - TLS is
+# terminated by Cloudflare at the edge.
+
+tunnel: <TUNNEL-UUID>
+credentials-file: C:\Users\<you>\.cloudflared\<TUNNEL-UUID>.json
+
+ingress:
+  - hostname: driveeasy.example.com
+    service: http://127.0.0.1:5000
+  # Anything else is rejected instead of being forwarded.
+  - service: http_status:404

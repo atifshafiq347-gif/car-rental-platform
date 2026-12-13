@@ -18,6 +18,9 @@ coverage/
 tmp/
 temp/
 
+# Local TLS certificates and keys
+certs/
+
 # Operating system files
 .DS_Store
 Thumbs.db
